@@ -1,0 +1,25 @@
+# Changelog / Änderungen
+
+## 27.12.2026
+
+**English**
+
+- Messages, README, setup guide and script headers are now available in English. The language follows Windows (German, otherwise English); choose it with `-Sprache auto|de|en`.
+- `monitor-ruhe.ps1`: the dock's hardware ID can be set with `-DockKennung`.
+- `monitor-ruhe.ps1`, `ki-sperre.ps1` and `wlan-dma-fix.ps1` create the `Log` folder if it is missing.
+
+**Deutsch**
+
+- Meldungen, Anleitung, Einrichtung und Skriptköpfe gibt es jetzt auch auf Englisch. Die Sprache folgt Windows (Deutsch, sonst Englisch), festlegen lässt sie sich mit `-Sprache auto|de|en`.
+- `monitor-ruhe.ps1`: Die Gerätekennung des Docks lässt sich mit `-DockKennung` einstellen.
+- `monitor-ruhe.ps1`, `ki-sperre.ps1` und `wlan-dma-fix.ps1` legen den Ordner `Log` an, falls er fehlt.
+
+## 22.12.2026
+
+**English:** `monitor-ruhe.ps1` covers the built-in OLED laptop screen with a black window when the PC is idle.
+
+**Deutsch:** `monitor-ruhe.ps1` legt bei Untätigkeit ein schwarzes Fenster auf das eingebaute OLED-Notebook-Display.
+
+## 18.12.2026
+
+First version / Erste Veröffentlichung.

@@ -1,24 +1,30 @@
-# Startskripte
+# Startup scripts
 
-PowerShell-Skripte für Windows 11, die per Aufgabenplanung beim Systemstart bzw. bei der Anmeldung
-laufen. Entstanden auf einem Notebook mit Modern Standby (AMD, MediaTek-WLAN) und einem externen
-OLED-Monitor; jedes Skript beschreibt im Kopf genau, was es tut, wie es eingerichtet wird und wie
-man es zurücknimmt. Ausgelegt für Windows PowerShell 5.1, gespeichert als UTF-8 mit BOM.
+**English** · [Deutsch](README.de.md)
 
-| Skript | Zweck | Läuft als |
+PowerShell scripts for Windows 11 that Task Scheduler runs at startup or sign-in. They were written on
+a laptop with Modern Standby (AMD, MediaTek Wi-Fi) and an external OLED monitor. The header of each
+script explains, in English and German, what it does and how to undo it. Written for Windows PowerShell
+5.1 and saved as UTF-8 with BOM.
+
+| Script | Purpose | Runs as |
 |---|---|---|
-| `monitor-ruhe.ps1` | Schickt den externen Monitor bei Untätigkeit per DDC/CI (VCP 0xD6) in den Standby, ohne dass Windows den Bildschirm abschaltet oder sperrt – z. B. damit ein OLED-Monitor seine Pixelpflege machen kann. Legt bei Untätigkeit zusätzlich ein schwarzes Fenster auf das interne OLED-Notebook-Display (abschaltbar mit `-NotebookSchwarz 0`). Erkennt Video, Vollbild/Spiele, Controller und aktive RDP-Sitzungen als Aktivität. | Benutzer, bei Anmeldung |
-| `LidDelay.ps1` | Modern Standby erst, wenn der Deckel zu ist **und** das Notebook seit X Sekunden (Standard 180) auf Akku läuft; kurze Netzteil-Aussetzer brechen den Countdown ab. Schaltet bei geschlossenem Deckel den Fingerabdrucksensor ab, damit Windows Hello die PIN anbietet. Einrichtung: `LidDelay_EInrichtung.txt`. | SYSTEM, bei Systemstart |
-| `ki-sperre.ps1` | Hält die Microsoft-KI-Pakete (WindowsWorkload.\*, Copilot+-Modelle, rund 15 GB) dauerhaft fern: Dienste und WindowsAI-Aufgaben aus, nachgeladene Pakete entfernen. `-Probe` zeigt nur an. | SYSTEM, Systemstart + alle 3 h |
-| `wlan-dma-fix.ps1` | Schaltet das DMA-Remapping für die WLAN-Karte (MediaTek MT7925, Dienst `mtkwecx`) über den gerätebezogenen Registry-Wert ab; damit stieg der Upload von rund 45 auf 111 MB/s. Greift nur ein, wenn der Wert fehlt. | SYSTEM, bei Systemstart |
+| `monitor-ruhe.ps1` ("monitor rest") | Puts the external monitor into standby over DDC/CI (VCP 0xD6) when you're idle, without Windows turning off the display or locking, for example so an OLED monitor can run its pixel cleaning. Also covers the built-in OLED laptop screen with a black window (turn off with `-NotebookSchwarz 0`). Video, full-screen apps and games, controllers and active RDP sessions count as activity. | User, at sign-in |
+| `LidDelay.ps1` | Enters Modern Standby only once the lid is closed **and** the laptop has been on battery for X seconds (default 180); brief power adapter dropouts cancel the countdown. Disables the fingerprint sensor while the lid is closed so that Windows Hello offers the PIN. Setup: `LidDelay_Setup.txt`. | SYSTEM, at startup |
+| `ki-sperre.ps1` ("AI block") | Keeps Microsoft's AI packages (WindowsWorkload.\*, Copilot+ models, about 15 GB) off the machine: disables the services and WindowsAI tasks and removes packages that come back. `-Probe` is a dry run. | SYSTEM, at startup and every 3 h |
+| `wlan-dma-fix.ps1` | Turns off DMA remapping for the Wi-Fi card (MediaTek MT7925, service `mtkwecx`) through the per-device registry value; here, that raised uploads from about 45 to 111 MB/s. Only acts if the value is missing or not 0. | SYSTEM, at startup |
 
-Logs schreiben die Skripte in den Unterordner `Log\` neben sich, `LidDelay.ps1` in den mit `-LogDir`
-angegebenen Ordner (Standard `%LOCALAPPDATA%\LidDelay`). Logs gehören nicht ins Repository.
+The scripts write their logs to a `Log\` subfolder next to themselves; `LidDelay.ps1` uses the folder
+given with `-LogDir` (default `%LOCALAPPDATA%\LidDelay`).
 
-**Vorsicht:** `ki-sperre.ps1` und `wlan-dma-fix.ps1` ändern Systemeinstellungen. Vorher den Kopf
-des Skripts lesen; beide nennen dort den Weg zurück. Die Werte (Monitor, WLAN-Dienst, Zeiten) sind
-auf ein bestimmtes Gerät abgestimmt und müssen ggf. angepasst werden.
+Messages are in German on German Windows and in English everywhere else. Use `-Sprache en` or
+`-Sprache de` to choose the language yourself.
 
-## Lizenz
+**Caution:** `ki-sperre.ps1` and `wlan-dma-fix.ps1` change system settings, and `wlan-dma-fix.ps1` gives
+up some protection against malicious hardware for that one card. Read the script header first; both
+explain how to undo the change. The defaults (monitor, dock, Wi-Fi service, times) are tuned to one
+specific machine, so you may need to adjust them. Set your dock's hardware ID with `-DockKennung`.
 
-MIT, siehe [LICENSE](LICENSE).
+## License
+
+MIT, see [LICENSE](LICENSE).

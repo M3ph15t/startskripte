@@ -1,4 +1,21 @@
-﻿# LidDelay.ps1 - Modern Standby erst, wenn der Deckel zu ist UND das Notebook
+﻿# LidDelay.ps1 - enters Modern Standby only once the lid is closed AND the laptop has been running on battery for
+# X seconds without interruption. Brief power adapter dropouts cancel the countdown.
+#
+# How it works: on battery, the script sets "Turn off the screen after" to 1 s and "Sleep after" to 2 s, so Windows
+# enters Modern Standby the regular idle way (Kernel-Power 506, reason: Idle Timeout). Opening the lid or plugging in
+# restores both original values.
+#
+# While the lid is closed, the fingerprint sensor is disabled so that Windows Hello offers the PIN first. Opening the
+# lid enables it again. This needs administrator rights (task: "Run with highest privileges"). Without a sensor
+# (or without the rights) everything else works as usual.
+#
+# Requirement: lid close action set to "Do nothing" for both plugged in and on battery.
+# Written for Windows PowerShell 5.1 (powershell.exe). Setup: LidDelay_Setup.txt
+# It runs as SYSTEM from startup (task "LidDelay"), so the sensor already matches the lid on the sign-in screen.
+# -LogDir sets where the log and the state file go. -Sprache auto|de|en sets the message language.
+#
+# Deutsch:
+# LidDelay.ps1 - Modern Standby erst, wenn der Deckel zu ist UND das Notebook
 # seit X Sekunden durchgehend auf Akku laeuft. Kurze Netzteil-Aussetzer
 # brechen den Countdown ab.
 #
@@ -17,7 +34,11 @@
 
 # 02.12.2026: Laeuft als SYSTEM ab Systemstart (Aufgabe "LidDelay", Trigger "Beim Start"), damit der Sensor schon
 # am Anmeldebildschirm zum Deckel passt. -LogDir legt fest, wohin Log und Zustandsdatei geschrieben werden.
-param([int]$DelaySeconds = 180, [string]$FingerprintId = '', [string]$LogDir = '')
+param([int]$DelaySeconds = 180, [string]$FingerprintId = '', [string]$LogDir = '',
+    [ValidateSet('auto', 'de', 'en')][string]$Sprache = 'auto')
+
+# Sprache der Meldungen: auto folgt Windows (Deutsch, sonst Englisch)
+$De = if ($Sprache -eq 'auto') { (Get-UICulture).TwoLetterISOLanguageName -eq 'de' } else { $Sprache -eq 'de' }
 
 # --- Initialer Zustand ermitteln (vor dem Fenster-Start) ---
 $initialLidClosed = $false
@@ -77,6 +98,7 @@ public class LidDelayForm : Form
     [DllImport("powrprof.dll")] static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
 
+    public static bool De = true;   // Sprache der Meldungen
     bool lidClosed;
     bool onBattery;
     bool armed = false;
@@ -136,20 +158,20 @@ public class LidDelayForm : Form
     {
         uint r = ReadDC(SUB_VIDEO, VIDEOIDLE, out origVideo);
         if (r == 0) r = ReadDC(SUB_SLEEP, STANDBYIDLE, out origStandby);
-        if (r != 0) { Log("Lesen fehlgeschlagen, Fehler " + r); return; }
+        if (r != 0) { Log((De ? "Lesen fehlgeschlagen, Fehler " : "Reading failed, error ") + r); return; }
         File.WriteAllText(stateFile, origVideo + ";" + origStandby);
         r = WriteDC(1, 2);
-        if (r != 0) { Log("Schreiben fehlgeschlagen, Fehler " + r); return; }
+        if (r != 0) { Log((De ? "Schreiben fehlgeschlagen, Fehler " : "Writing failed, error ") + r); return; }
         armed = true;
-        Log("Wartezeit abgelaufen -> Leerlauf-Standby scharf (Original: Bildschirm " + origVideo + " s, Standby " + origStandby + " s)");
+        Log((De ? "Wartezeit abgelaufen -> Leerlauf-Standby scharf (Original: Bildschirm " : "Delay elapsed -> idle standby armed (original: screen ") + origVideo + (De ? " s, Standby " : " s, standby ") + origStandby + " s)");
         if (fpDevice.Length > 0 && fpDisabled) SetFingerprint(true);
     }
 
     void Restore(uint video, uint standby)
     {
         uint r = WriteDC(video, standby);
-        Log(r == 0 ? "Originalwerte wiederhergestellt (Bildschirm " + video + " s, Standby " + standby + " s)"
-                   : "Wiederherstellen fehlgeschlagen, Fehler " + r);
+        Log(r == 0 ? (De ? "Originalwerte wiederhergestellt (Bildschirm " : "Original values restored (screen ") + video + (De ? " s, Standby " : " s, standby ") + standby + " s)"
+                   : (De ? "Wiederherstellen fehlgeschlagen, Fehler " : "Restoring failed, error ") + r);
         if (r == 0) { try { File.Delete(stateFile); } catch { } }
         armed = false;
     }
@@ -163,8 +185,8 @@ public class LidDelayForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Log("gestartet" + (fpDevice.Length > 0 ? " (Fingerabdrucksensor: " + fpDevice + ")" : " (kein Fingerabdrucksensor)") +
-            " [Deckel: " + (lidClosed ? "zu" : "offen") + ", " + (onBattery ? "Akku" : "Netz") + "]");
+        Log((De ? "gestartet" : "started") + (fpDevice.Length > 0 ? (De ? " (Fingerabdrucksensor: " : " (fingerprint sensor: ") + fpDevice + ")" : (De ? " (kein Fingerabdrucksensor)" : " (no fingerprint sensor)")) +
+            " [" + Zustand() + "]");
 
         // Scharfen Zustand aus vorigem Lauf aufraeumen
         if (File.Exists(stateFile))
@@ -205,8 +227,8 @@ public class LidDelayForm : Form
             if (armed) Restore(origVideo, origStandby);
             // 02.12.2026: nur bei offenem Deckel einschalten - sonst bietet der Anmeldebildschirm nach dem Neustart
             // am Dock (Deckel zu) den Fingerabdruck statt PIN/Gesicht an
-            if (fpDevice.Length > 0 && !lidClosed) { Log("Sitzungsende -> Sensor aktivieren"); SetFingerprint(true); }
-            else if (fpDevice.Length > 0) Log("Sitzungsende bei geschlossenem Deckel -> Sensor bleibt aus");
+            if (fpDevice.Length > 0 && !lidClosed) { Log((De ? "Sitzungsende -> Sensor aktivieren" : "Session ending -> enabling sensor")); SetFingerprint(true); }
+            else if (fpDevice.Length > 0) Log((De ? "Sitzungsende bei geschlossenem Deckel -> Sensor bleibt aus" : "Session ending with lid closed -> sensor stays off"));
             m.Result = (IntPtr)1;
             return;
         }
@@ -221,9 +243,12 @@ public class LidDelayForm : Form
         base.WndProc(ref m);
     }
 
+    string Deckel() { return lidClosed ? (De ? "zu" : "closed") : (De ? "offen" : "open"); }
+    string Zustand() { return (De ? "Deckel " : "Lid ") + Deckel() + ", " + (onBattery ? (De ? "Akku" : "battery") : (De ? "Netz" : "plugged in")); }
+
     void Evaluate()
     {
-        Log("Deckel " + (lidClosed ? "zu" : "offen") + ", " + (onBattery ? "Akku" : "Netz"));
+        Log(Zustand());
         if (lidClosed && onBattery) { if (!timer.Enabled && !armed) timer.Start(); }
         else { timer.Stop(); if (armed) Restore(origVideo, origStandby); }
         if (fpDevice.Length > 0 && lidKnown && !armed && lidClosed != fpDisabled) { SetFingerprint(!lidClosed); fpRetryCount = 0; fpRetryTimer.Stop(); fpRetryTimer.Start(); }
@@ -234,7 +259,7 @@ public class LidDelayForm : Form
     void SensorNachpruefen()
     {
         if (fpDevice.Length == 0 || armed) return;
-        if (!lidKnown) { lidKnown = true; Log("keine Deckelmeldung erhalten -> Startwert " + (lidClosed ? "zu" : "offen")); }
+        if (!lidKnown) { lidKnown = true; Log((De ? "keine Deckelmeldung erhalten -> Startwert " : "no lid notification received -> initial value ") + Deckel()); }
         SetFingerprint(!lidClosed);
     }
 
@@ -256,11 +281,11 @@ public class LidDelayForm : Form
                 // Geraet ausstehend) - frueher als Erfolg gewertet, der Sensor blieb dann an. Nur 0 ist Erfolg;
                 // "bereits aktiviert/deaktiviert" erkennt der Text.
                 bool schonSo = ausgabe.IndexOf("bereits", StringComparison.OrdinalIgnoreCase) >= 0 || ausgabe.IndexOf("already", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (p.ExitCode == 0 || schonSo) { fpDisabled = !enable; Log("Fingerabdrucksensor " + (enable ? "aktiviert" : "deaktiviert")); }
-                else Log("Fingerabdrucksensor " + (enable ? "aktivieren" : "deaktivieren") + " fehlgeschlagen, pnputil-Code " + p.ExitCode + ": " + ausgabe.Replace("\r", " ").Replace("\n", " ").Trim());
+                if (p.ExitCode == 0 || schonSo) { fpDisabled = !enable; Log((De ? "Fingerabdrucksensor " : "Fingerprint sensor ") + (enable ? (De ? "aktiviert" : "enabled") : (De ? "deaktiviert" : "disabled"))); }
+                else Log((De ? "Fingerabdrucksensor " + (enable ? "aktivieren" : "deaktivieren") + " fehlgeschlagen, pnputil-Code " : (enable ? "Enabling" : "Disabling") + " the fingerprint sensor failed, pnputil code ") + p.ExitCode + ": " + ausgabe.Replace("\r", " ").Replace("\n", " ").Trim());
             }
         }
-        catch (Exception ex) { Log("Fingerabdrucksensor: Fehler " + ex.Message); }
+        catch (Exception ex) { Log((De ? "Fingerabdrucksensor: Fehler " : "Fingerprint sensor: error ") + ex.Message); }
     }
 
     const string TimeFormat = "yyyy-MM-dd HH:mm:ss";
@@ -296,4 +321,5 @@ public class LidDelayForm : Form
 }
 '@
 
+[LidDelayForm]::De = $De
 [System.Windows.Forms.Application]::Run((New-Object LidDelayForm $DelaySeconds, $dir, $FingerprintId, $initialLidClosed, $initialOnBattery))

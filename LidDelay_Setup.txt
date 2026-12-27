@@ -1,0 +1,26 @@
+﻿# --- LidDelay: setup ---
+# Script: LidDelay.ps1 (example location C:\_Startup_Scripts, adjust the paths below)
+# What it does:
+#  - Lid closed + on battery for 180 s -> Modern Standby (brief power dropouts are ignored)
+#  - Lid closed -> fingerprint sensor off (PIN/face instead of finger), lid open -> sensor on
+#  - The sensor is enabled again before standby on the go
+#  - Runs as SYSTEM from startup, so the sensor already matches the lid on the sign-in screen.
+#    At startup the script waits for the lid notification from Windows and checks again 10 s later.
+# Log: <LogDir>\lid-delay.log (last 24 h only; the state file original_dc_values.txt is there too)
+# Note: pnputil code 50 = error (for example "restart pending for the device"); only a restart helps then.
+# Run everything below in PowerShell as administrator.
+
+# 1. Set the lid close action to "Do nothing", plugged in and on battery
+powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
+powercfg /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
+powercfg /setactive SCHEME_CURRENT
+
+# 2. Scheduled task: at startup, as SYSTEM, no window, also on battery
+$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\_Startup_Scripts\LidDelay.ps1" -LogDir "C:\_Startup_Scripts\Log"'
+$t = New-ScheduledTaskTrigger -AtStartup
+$p = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName 'LidDelay' -Action $a -Trigger $t -Principal $p -Settings $s -Force
+
+# 3. Start it now
+Start-ScheduledTask -TaskName 'LidDelay'

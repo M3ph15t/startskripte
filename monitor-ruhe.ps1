@@ -1,4 +1,23 @@
-﻿# monitor-ruhe.ps1 - schickt den externen Monitor bei Untaetigkeit per DDC/CI in den Standby
+﻿# monitor-ruhe.ps1 - puts the external monitor into standby over DDC/CI when the computer is idle
+# Purpose: let an OLED monitor (here a Gigabyte AORUS FO32U2) go into standby regularly so it can run its pixel
+# cleaning, WITHOUT Windows turning off the display. On laptops with Modern Standby, "display off" also means
+# disconnecting the network and locking the PC.
+# DDC/CI VCP 0xD6 (power mode): 4 = standby, 1 = on. Windows still considers the display on: no standby, no lock.
+#   - Idle for 5 min with the dock, 10 min without it -> D6=4 (-MitDockMinuten, -OhneDockMinuten)
+#   - Activity = mouse/keyboard, a controller (XInput), or a reason to stay awake:
+#       Video: a program requests the display (ES_DISPLAY_REQUIRED, for example video in a browser)
+#       Game/full screen: Windows reports a full-screen or D3D full-screen app (SHQueryUserNotificationState)
+#       RDP: the foreground window belongs to mstsc/mRemoteNG/msrdc AND that process has an established connection
+#   - The first input afterwards -> D6=1
+#   - The built-in laptop screen has no DDC/CI, so the script covers it with a black full-screen window. This only
+#     saves the panel if it is OLED, where black pixels are off. Turn this off with -NotebookSchwarz 0
+# Parameters: -StandbyWert (4 = standby, 5 = off), -TaktSekunden (check interval), -RdpProgramme (RDP programs),
+#   -DockKennung (hardware ID of your dock, see Get-PnpDevice), -MaxMinuten (tests: stop after n minutes),
+#   -Probe (only show the current state, change nothing), -Sprache auto|de|en (message language)
+# Runs permanently from the scheduled task "Monitor-Ruhe" (at sign-in). Log: Log\monitor-ruhe.log next to the script
+#
+# Deutsch:
+# monitor-ruhe.ps1 - schickt den externen Monitor bei Untaetigkeit per DDC/CI in den Standby
 # Zweck: Gigabyte AORUS FO32U2 (QD-OLED) soll regelmaessig in den Standby gehen und dort sein
 # Pixel Clean machen koennen - OHNE dass Windows den Bildschirm abschaltet. Windows-"Bildschirm aus"
 # ist auf diesem Notebook immer Modern Standby mit Netztrennung (+ Kennwort), das ist hier tabu.
@@ -29,10 +48,17 @@ param(
     [int]$WachgrundStabilSekunden = 20, # Wachgrund erst loggen, wenn er so lange stabil ist (RDP-Flackern daempfen)
     [int]$NotebookSchwarz = 1,      # 1 = internen OLED-Bildschirm mit schwarzem Fenster abdecken, 0 = nicht anfassen
     [int]$TestSchwarz     = 0,      # nur fuer Tests: Notebook-Bildschirm so viele Sekunden schwarz, dann beenden
-    [switch]$Probe                  # nur Zustand anzeigen, nichts schalten
+    [string]$DockKennung = 'USB\VID_03F0&PID_03B7\*',   # Geraetekennung des Docks (hier HP Thunderbolt G6)
+    [switch]$Probe,                 # nur Zustand anzeigen, nichts schalten
+    [ValidateSet('auto', 'de', 'en')][string]$Sprache = 'auto'
 )
 
+# Sprache der Meldungen: auto folgt Windows (Deutsch, sonst Englisch)
+$De = if ($Sprache -eq 'auto') { (Get-UICulture).TwoLetterISOLanguageName -eq 'de' } else { $Sprache -eq 'de' }
+function T([string]$Deutsch, [string]$Englisch) { if ($De) { $Deutsch } else { $Englisch } }
+
 $log = Join-Path $PSScriptRoot 'Log\monitor-ruhe.log'
+$null = New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot 'Log') -Force
 function Log([string]$t) {
     Add-Content -Path $log -Value ('{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $t) -Encoding UTF8
     $z = Get-Content $log -ErrorAction SilentlyContinue
@@ -42,6 +68,7 @@ function Log([string]$t) {
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Windows.Forms; using System.Drawing;
 public static class MonitorRuhe {
+    public static bool De = true;   // Sprache der Meldungen
     [StructLayout(LayoutKind.Sequential)] struct LII { public uint cbSize; public uint dwTime; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LII p);
     [DllImport("powrprof.dll")] static extern uint CallNtPowerInformation(int level, IntPtr inB, uint inL, out uint outB, uint outL);
@@ -118,9 +145,9 @@ public static class MonitorRuhe {
                 uint cur, max;
                 if (!GetVCPFeatureAndVCPFeatureReply(m.h, 0xD6, IntPtr.Zero, out cur, out max)) continue;   // kein DDC/CI
                 if (nurLesen) { aus.Add(m.d + ": D6=" + cur); continue; }
-                if (cur == wert) { aus.Add(m.d + ": schon " + wert); continue; }
+                if (cur == wert) { aus.Add(m.d + (De ? ": schon " : ": already ") + wert); continue; }
                 bool ok = SetVCPFeature(m.h, 0xD6, wert);
-                aus.Add(m.d + ": " + cur + "->" + wert + (ok ? "" : " FEHLGESCHLAGEN"));
+                aus.Add(m.d + ": " + cur + "->" + wert + (ok ? "" : (De ? " FEHLGESCHLAGEN" : " FAILED")));
             }
             DestroyPhysicalMonitors(n, arr);
         }
@@ -217,18 +244,19 @@ public static class Notebook {
     }
 }
 '@
+[MonitorRuhe]::De = $De
 
 # Alle Bildschirme schlafen legen bzw. wecken; liefert die Meldungen fuers Log
 function Schlafen {
     [MonitorRuhe]::Setze([uint32]$StandbyWert, $false)
-    if ($NotebookSchwarz -and [Notebook]::Aus()) { 'Notebook-Bildschirm: schwarz' }
+    if ($NotebookSchwarz -and [Notebook]::Aus()) { T 'Notebook-Bildschirm: schwarz' 'Laptop screen: black' }
 }
 function Wecken {
-    if ([Notebook]::Zeigen()) { 'Notebook-Bildschirm: wieder sichtbar' }
+    if ([Notebook]::Zeigen()) { T 'Notebook-Bildschirm: wieder sichtbar' 'Laptop screen: visible again' }
     [MonitorRuhe]::Setze(1, $false)
 }
 
-function Dock { [bool](Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'USB\VID_03F0&PID_03B7\*' } | Select-Object -First 1) }
+function Dock { [bool](Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like $DockKennung } | Select-Object -First 1) }
 
 # RDP im Vordergrund und verbunden? Ergebnis 10 s zwischenspeichern (Get-NetTCPConnection ist langsam)
 $script:rdpCache = @{ Pid = 0; Bis = [datetime]::MinValue; Wert = '' }
@@ -248,7 +276,7 @@ function RdpVordergrund {
 
 # Liefert den aktuellen Wachgrund als Text oder '' (Reihenfolge = Prioritaet fuer das Log)
 function Wachgrund {
-    if ([MonitorRuhe]::BildschirmAngefordert()) { return 'Video/Bildschirm angefordert' }
+    if ([MonitorRuhe]::BildschirmAngefordert()) { return (T 'Video/Bildschirm angefordert' 'Video/display requested') }
     $v = [MonitorRuhe]::Vollbild()
     if ($v -ne 0) {
         # Vordergrundprogramm mitloggen. Ein RDP-Programm im Vollbild zaehlt nur, wenn es verbunden ist
@@ -259,33 +287,33 @@ function Wachgrund {
         # vorne ist -> nur zaehlen, wenn das Vordergrundfenster selbst Vollbild ist und nicht Desktop/Taskleiste.
         if ($v -eq 2 -and ($wer -eq 'explorer' -or -not [MonitorRuhe]::VordergrundFuellt())) { $v = 0 }
         if ($v -ne 0 -and -not ($fp -and ($RdpProgramme -contains $fp.ProcessName))) {
-            if ($v -eq 3) { return "Spiel (D3D-Vollbild, $wer)" }
-            if ($v -eq 2) { return "Vollbild ($wer)" }
-            return "Praesentationsmodus ($wer)"
+            if ($v -eq 3) { return (T "Spiel (D3D-Vollbild, $wer)" "Game (D3D full screen, $wer)") }
+            if ($v -eq 2) { return (T "Vollbild ($wer)" "Full screen ($wer)") }
+            return (T "Praesentationsmodus ($wer)" "Presentation mode ($wer)")
         }
     }
     $r = RdpVordergrund
-    if ($r) { return "RDP ($r) im Vordergrund" }
+    if ($r) { return (T "RDP ($r) im Vordergrund" "RDP ($r) in the foreground") }
     return ''
 }
 
 if ($Probe) {
     [void][MonitorRuhe]::ControllerAktiv()
     $g = Wachgrund
-    'Leerlauf Maus/Tastatur: {0:N0} s, Dock: {1}, Controller verbunden: {2}' -f ([MonitorRuhe]::Leerlauf() / 1000), (Dock), [MonitorRuhe]::ControllerAnzahl()
-    'Wachgrund: ' + $(if ($g) { $g } else { 'keiner' })
+    (T 'Leerlauf Maus/Tastatur: {0:N0} s, Dock: {1}, Controller verbunden: {2}' 'Mouse/keyboard idle: {0:N0} s, dock: {1}, controllers connected: {2}') -f ([MonitorRuhe]::Leerlauf() / 1000), (Dock), [MonitorRuhe]::ControllerAnzahl()
+    (T 'Wachgrund: ' 'Reason to stay awake: ') + $(if ($g) { $g } else { T 'keiner' 'none' })
     $fp = Get-Process -Id ([MonitorRuhe]::VordergrundPid()) -ErrorAction SilentlyContinue
-    'Vordergrund: ' + $(if ($fp) { $fp.ProcessName } else { '?' }) + ', Vollbild-Status: ' + [MonitorRuhe]::Vollbild() + ', fuellt Bildschirm: ' + [MonitorRuhe]::VordergrundFuellt()
+    (T 'Vordergrund: ' 'Foreground: ') + $(if ($fp) { $fp.ProcessName } else { '?' }) + (T ', Vollbild-Status: ' ', full-screen state: ') + [MonitorRuhe]::Vollbild() + (T ', fuellt Bildschirm: ' ', fills the screen: ') + [MonitorRuhe]::VordergrundFuellt()
     $nb = [Notebook]::Name()
-    'Notebook-Bildschirm: ' + $(if ($nb) { $nb } else { 'nicht aktiv' })
+    (T 'Notebook-Bildschirm: ' 'Laptop screen: ') + $(if ($nb) { $nb } else { T 'nicht aktiv' 'not active' })
     [MonitorRuhe]::Setze(0, $true)
     return
 }
 
 if ($TestSchwarz -gt 0) {
-    'schwarz: ' + [Notebook]::Aus()
+    (T 'schwarz: ' 'black: ') + [Notebook]::Aus()
     Start-Sleep -Seconds $TestSchwarz
-    'weggenommen: ' + [Notebook]::Zeigen()
+    (T 'weggenommen: ' 'removed: ') + [Notebook]::Zeigen()
     return
 }
 
@@ -294,8 +322,8 @@ $mutex = New-Object System.Threading.Mutex($false, 'Local\Monitor-Ruhe')
 if (-not $mutex.WaitOne(0)) { return }
 
 # Falls ein frueherer Lauf den Monitor im Standby zurueckgelassen hat
-$r = [MonitorRuhe]::Setze(1, $false) | Where-Object { $_ -notmatch 'schon' }
-Log ('gestartet' + $(if ($r) { ' - Monitor eingeschaltet: ' + ($r -join ', ') } else { '' }))
+$r = [MonitorRuhe]::Setze(1, $false) | Where-Object { $_ -notmatch ': (schon|already) ' }
+Log ((T 'gestartet' 'started') + $(if ($r) { (T ' - Monitor eingeschaltet: ' ' - monitor turned on: ') + ($r -join ', ') } else { '' }))
 
 $aus = $false
 $dock = Dock; $dockGeprueft = Get-Date
@@ -318,8 +346,8 @@ try {
             # geschaltet wird sofort). Zeit im Log = Beginn des Zustands.
             if ($grund -ne $kandidat) { $kandidat = $grund; $kandidatSeit = $jetzt }
             if ($kandidat -ne $letzterGrund -and ($jetzt - $kandidatSeit).TotalSeconds -ge $WachgrundStabilSekunden) {
-                $seit = ' (seit {0:HH:mm:ss})' -f $kandidatSeit
-                Log $(if ($kandidat) { 'Wachgrund: ' + $kandidat + $seit } else { 'Wachgrund weg: ' + $letzterGrund + $seit })
+                $seit = (T ' (seit {0:HH:mm:ss})' ' (since {0:HH:mm:ss})') -f $kandidatSeit
+                Log $(if ($kandidat) { (T 'Wachgrund: ' 'Staying awake: ') + $kandidat + $seit } else { (T 'Wachgrund weg: ' 'No longer staying awake: ') + $letzterGrund + $seit })
                 $letzterGrund = $kandidat
             }
             if ($grund) { $letzteAktivitaet = $jetzt }
@@ -327,18 +355,18 @@ try {
             $grenze = 60000 * $(if ($dock) { $MitDockMinuten } else { $OhneDockMinuten })
             if ($untaetig -ge $grenze) {
                 $r = @(Schlafen)
-                if ($r) { $aus = $true; Log ('Standby nach {0} Min ohne Aktivitaet (Dock={1}): {2}' -f [int]($untaetig / 60000), $dock, ($r -join ', ')) }
+                if ($r) { $aus = $true; Log ((T 'Standby nach {0} Min ohne Aktivitaet (Dock={1}): {2}' 'Standby after {0} min without activity (dock={1}): {2}') -f [int]($untaetig / 60000), $dock, ($r -join ', ')) }
                 else    { Start-Sleep -Seconds 30 }   # kein schaltbarer Bildschirm da - seltener pruefen
             }
         }
         elseif ($leer -lt 5000 -or $pad) {
             $r = @(Wecken)
             $aus = $false; $letzteAktivitaet = $jetzt
-            Log ('Eingabe' + $(if ($pad) { ' (Controller)' } else { '' }) + ' -> an: ' + ($r -join ', '))
+            Log ((T 'Eingabe' 'Input') + $(if ($pad) { ' (Controller)' } else { '' }) + (T ' -> an: ' ' -> on: ') + ($r -join ', '))
         }
     }
 }
 finally {
-    if ($aus) { [void]@(Wecken); Log 'beendet -> Monitor eingeschaltet' } else { Log 'beendet' }
+    if ($aus) { [void]@(Wecken); Log (T 'beendet -> Monitor eingeschaltet' 'stopped -> monitor turned on') } else { Log (T 'beendet' 'stopped') }
     $mutex.ReleaseMutex()
 }

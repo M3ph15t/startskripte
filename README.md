@@ -25,6 +25,33 @@ up some protection against malicious hardware for that one card. Read the script
 explain how to undo the change. The defaults (monitor, dock, Wi-Fi service, times) are tuned to one
 specific machine, so you may need to adjust them. Set your dock's hardware ID with `-DockKennung`.
 
+## Linux (KDE Plasma 6, Wayland)
+
+`linux/monitor-ruhe` is a separate Linux version of "monitor rest", written in Python. It works the other way
+round: Plasma turns the screen off (System Settings > Power Management), and the script keeps it on while
+
+- the active window fills its screen (game, presentation), or
+- a remote desktop client (Remmina, KRDC, FreeRDP, rdesktop) is active and really connected.
+
+Video players and browsers already tell Plasma to wait. The script doesn't use DDC/CI and doesn't need the
+black window.
+
+Setup without root; needs `python-dbus`, `python-gobject` and `python-psutil`:
+
+```bash
+cd linux/monitor-ruhe
+./einrichten.sh                          # install as a systemd user service and start it
+./einrichten.sh --ignorieren obs         # the same, but OBS never keeps the screen on
+./einrichten.sh aus                      # remove it
+```
+
+`monitor_ruhe.py --help` lists all options. The log is in `~/.local/state/monitor-ruhe/`. `test.py` checks
+everything in an isolated virtual KWin (also needs PySide6).
+
+Limits: tested on Plasma 6.8 with Wayland only. A maximized window counts as full screen if no panel takes up
+space on that screen. If Plasma's power management restarts while the screen is being kept on, this only takes
+effect again at the next change to or from full screen.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

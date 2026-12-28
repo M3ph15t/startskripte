@@ -1,5 +1,11 @@
 # Changelog / Änderungen
 
+## 28.12.2026
+
+**English:** New: `linux/monitor-ruhe`, a Linux version of "monitor rest" for KDE Plasma 6 (Wayland). Plasma turns the screen off; the script keeps it on for full-screen windows and connected remote desktops. Release `monitor-ruhe-linux-v1.0.0`.
+
+**Deutsch:** Neu: `linux/monitor-ruhe`, eine Linux-Fassung der Monitor-Ruhe für KDE Plasma 6 (Wayland). Plasma schaltet den Bildschirm aus, das Skript hält ihn bei Vollbild und verbundener Fernwartung an. Release `monitor-ruhe-linux-v1.0.0`.
+
 ## 27.12.2026
 
 **English**

@@ -25,6 +25,33 @@ Die Meldungen erscheinen auf deutschem Windows deutsch, sonst englisch; mit `-Sp
 des Skripts lesen; beide nennen dort den Weg zurück. Die Werte (Monitor, WLAN-Dienst, Zeiten) sind
 auf ein bestimmtes Gerät abgestimmt und müssen ggf. angepasst werden.
 
+## Linux (KDE Plasma 6, Wayland)
+
+`linux/monitor-ruhe` ist eine eigene Linux-Fassung der Monitor-Ruhe in Python. Sie arbeitet andersherum:
+Plasma schaltet den Bildschirm aus (Systemeinstellungen > Energieverwaltung), und das Skript hält ihn an, solange
+
+- das aktive Fenster seinen Bildschirm füllt (Spiel, Präsentation) oder
+- ein Fernwartungsprogramm (Remmina, KRDC, FreeRDP, rdesktop) aktiv und wirklich verbunden ist.
+
+Videoplayer und Browser melden sich bei Plasma von allein. DDC/CI nutzt das Skript nicht, und das schwarze
+Fenster braucht es nicht.
+
+Einrichtung ohne root, nötig sind `python-dbus`, `python-gobject` und `python-psutil`:
+
+```bash
+cd linux/monitor-ruhe
+./einrichten.sh                          # als systemd-Benutzerdienst einrichten und starten
+./einrichten.sh --ignorieren obs         # ebenso, aber OBS hält den Bildschirm nie an
+./einrichten.sh aus                      # wieder entfernen
+```
+
+Alle Optionen zeigt `monitor_ruhe.py --help`. Das Protokoll liegt in `~/.local/state/monitor-ruhe/`. `test.py`
+prüft alles in einem abgeschotteten virtuellen KWin (braucht zusätzlich PySide6).
+
+Grenzen: Getestet nur mit Plasma 6.8 unter Wayland. Ein maximiertes Fenster zählt als Vollbild, wenn auf diesem
+Bildschirm keine Leiste Platz belegt. Startet die Energieverwaltung von Plasma neu, während der Bildschirm
+angehalten wird, greift das erst beim nächsten Wechsel ins oder aus dem Vollbild wieder.
+
 ## Lizenz
 
 MIT, siehe [LICENSE](LICENSE).

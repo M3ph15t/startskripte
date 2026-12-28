@@ -27,6 +27,8 @@ specific machine, so you may need to adjust them. Set your dock's hardware ID wi
 
 ## Linux (KDE Plasma 6, Wayland)
 
+### Monitor rest
+
 `linux/monitor-ruhe` is a separate Linux version of "monitor rest", written in Python. It works the other way
 round: Plasma turns the screen off (System Settings > Power Management), and the script keeps it on while
 
@@ -51,6 +53,39 @@ everything in an isolated virtual KWin (also needs PySide6).
 Limits: tested on Plasma 6.8 with Wayland only. A maximized window counts as full screen if no panel takes up
 space on that screen. If Plasma's power management restarts while the screen is being kept on, this only takes
 effect again at the next change to or from full screen.
+
+### LidDelay
+
+`linux/lid-delay` is the Linux version of `LidDelay.ps1`, also in Python. On battery, the laptop suspends 180 seconds
+after you close the lid. Opening the lid or plugging in the charger cancels the countdown, and on AC power nothing
+happens at all. If the laptop wakes up with the lid still closed, the countdown starts again; if something blocks
+suspend, it is retried after the same time.
+
+Setup without root; needs `python-dbus`, `python-gobject`, UPower and systemd:
+
+```bash
+cd linux/lid-delay
+./einrichten.sh                          # install as a systemd user service and start it
+./einrichten.sh --sekunden 60            # the same, but wait only 60 seconds
+./einrichten.sh aus                      # remove it
+```
+
+The setup sets Plasma's lid action to "do nothing", because Plasma would otherwise suspend right away; `aus` restores
+the previous setting. The log is in `~/.local/state/lid-delay/`.
+
+Optional, needs root: `finger-einrichten.sh` turns a USB fingerprint sensor off while the lid is closed, so that `sudo`
+and the lock screen go straight to the password instead of waiting for a finger. `lsusb` shows the sensor's ID:
+
+```bash
+sudo ./finger-einrichten.sh 06cb:0106    # install as a system service, with the ID of your sensor
+sudo ./finger-einrichten.sh aus          # remove it, the sensor is turned on again
+```
+
+`test.py` checks everything with a simulated lid, charger and sensor.
+
+Limits: tested on Plasma 6.8 only. On other desktops, set the lid action to "do nothing" yourself. While LidDelay is
+installed but not running, closing the lid does **not** suspend the laptop, so check with
+`systemctl --user status lid-delay` before you put it in a bag for the first time.
 
 ## License
 

@@ -4,7 +4,11 @@
 
 **English:** New: `linux/monitor-ruhe`, a Linux version of "monitor rest" for KDE Plasma 6 (Wayland). Plasma turns the screen off; the script keeps it on for full-screen windows and connected remote desktops. Release `monitor-ruhe-linux-v1.0.0`.
 
+Also new: `linux/lid-delay`, a Linux version of `LidDelay.ps1`. Suspends 180 seconds after the lid is closed on battery and can turn the fingerprint sensor off while the lid is closed. Release `lid-delay-linux-v1.0.0`.
+
 **Deutsch:** Neu: `linux/monitor-ruhe`, eine Linux-Fassung der Monitor-Ruhe für KDE Plasma 6 (Wayland). Plasma schaltet den Bildschirm aus, das Skript hält ihn bei Vollbild und verbundener Fernwartung an. Release `monitor-ruhe-linux-v1.0.0`.
+
+Ebenfalls neu: `linux/lid-delay`, eine Linux-Fassung von `LidDelay.ps1`. Schickt das Notebook im Akkubetrieb 180 Sekunden nach dem Zuklappen in den Standby und kann bei geschlossenem Deckel den Fingerabdrucksensor abschalten. Release `lid-delay-linux-v1.0.0`.
 
 ## 27.12.2026
 

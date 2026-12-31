@@ -37,8 +37,12 @@ Plasma schaltet den Bildschirm aus (Systemeinstellungen > Energieverwaltung), un
 - das aktive Fenster seinen Bildschirm füllt (Spiel, Präsentation) oder
 - ein Fernwartungsprogramm (Remmina, KRDC, FreeRDP, rdesktop) aktiv und wirklich verbunden ist.
 
-Videoplayer und Browser melden sich bei Plasma von allein. DDC/CI nutzt das Skript nicht, und das schwarze
-Fenster braucht es nicht.
+Videoplayer und Browser melden sich bei Plasma von allein. Das schwarze Fenster braucht es hier nicht.
+
+Schaltet Plasma den Bildschirm ab, gehen manche Monitore nur in einen leichten Ruhezustand. Mit `--ddc KENNUNG` schickt
+das Skript den Monitor zusätzlich per DDC/CI in den echten Standby (VCP 0xD6 = 4, wie die Windows-Fassung) und weckt
+ihn, wenn Plasma ihn wieder einschaltet. Ab Werk ist das aus, weil manche Monitore per DDC/CI nicht zuverlässig
+aufwachen. `--ddc-liste` zeigt die Kennungen der angeschlossenen Monitore und ob sie antworten.
 
 Einrichtung ohne root, nötig sind `python-dbus`, `python-gobject` und `python-psutil`:
 
@@ -46,15 +50,22 @@ Einrichtung ohne root, nötig sind `python-dbus`, `python-gobject` und `python-p
 cd linux/monitor-ruhe
 ./einrichten.sh                          # als systemd-Benutzerdienst einrichten und starten
 ./einrichten.sh --ignorieren obs         # ebenso, aber OBS hält den Bildschirm nie an
+./monitor_ruhe.py --ddc-liste            # Kennungen der Monitore zeigen, ändert nichts
+./einrichten.sh --ddc GBT3214            # wie die erste Zeile, dazu echter Standby für diesen Monitor
 ./einrichten.sh aus                      # wieder entfernen
 ```
+
+DDC/CI braucht Zugriff auf `/dev/i2c-*`; unter Arch richtet das Paket `ddcutil` ihn ein. Das Skript spricht den Monitor
+direkt an und erreicht so auch Monitore hinter einem DisplayPort-MST-Dock, die `ddcutil` nicht erkennt.
 
 Alle Optionen zeigt `monitor_ruhe.py --help`. Das Protokoll liegt in `~/.local/state/monitor-ruhe/`. `test.py`
 prüft alles in einem abgeschotteten virtuellen KWin (braucht zusätzlich PySide6).
 
 Grenzen: Getestet nur mit Plasma 6.8 unter Wayland. Ein maximiertes Fenster zählt als Vollbild, wenn auf diesem
 Bildschirm keine Leiste Platz belegt. Startet die Energieverwaltung von Plasma neu, während der Bildschirm
-angehalten wird, greift das erst beim nächsten Wechsel ins oder aus dem Vollbild wieder.
+angehalten wird, greift das erst beim nächsten Wechsel ins oder aus dem Vollbild wieder. Der DDC/CI-Teil ist mit einem
+einzigen Monitor an einem Thunderbolt-Dock entstanden. Von zwei gleichen Monitoren geht nur einer in den Standby.
+Bleibt ein Monitor dunkel, hilft sein Knopf.
 
 ### LidDelay
 

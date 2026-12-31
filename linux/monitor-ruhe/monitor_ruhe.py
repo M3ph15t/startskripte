@@ -8,6 +8,8 @@ English
     - a remote desktop client is active and really connected (after disconnecting it no longer counts)
   It waits for window changes instead of polling. Only while a remote desktop window is active does it
   check the connection every 30 s.
+  Optional, --ddc GBT3214: when Plasma turns this monitor off, the script also sends it into real standby
+  over DDC/CI (VCP D6 = 4) and wakes it (D6 = 1) when Plasma turns it on again. --ddc-liste shows the IDs.
 
 Deutsch
   Das Ausschalten macht Plasma selbst (Systemeinstellungen > Energieverwaltung). Videoplayer und Browser
@@ -16,10 +18,15 @@ Deutsch
     - ein Fernwartungsprogramm ist aktiv und wirklich verbunden (nach dem Trennen zählt es nicht mehr)
   Es wartet auf Fensterwechsel und fragt nichts ab. Nur solange ein Fernwartungsfenster aktiv ist, sieht
   es alle 30 s nach der Verbindung.
+  Wahlweise, --ddc GBT3214: Schaltet Plasma diesen Monitor ab, schickt ihn das Skript zusätzlich per DDC/CI
+  in den echten Standby (VCP D6 = 4) und weckt ihn (D6 = 1), wenn Plasma ihn wieder einschaltet.
+  Die Kennungen zeigt --ddc-liste.
 
 Needs / braucht: python-dbus, python-gobject, python-psutil
 """
 import argparse
+import ctypes
+import fcntl
 import ipaddress
 import locale
 import os
@@ -51,6 +58,14 @@ ENGLISCH = {
     "{0} nicht erreichbar: {1}": "{0} not reachable: {1}",
     "KWin-Skript nicht geladen: {0}": "KWin script not loaded: {0}",
     "läuft schon": "already running",
+    "{0}: Standby (DDC)": "{0}: standby (DDC)",
+    "{0}: geweckt (DDC)": "{0}: woken up (DDC)",
+    "{0}: Standby per DDC gescheitert: {1}": "{0}: standby over DDC failed: {1}",
+    "{0}: Wecken per DDC gescheitert: {1}": "{0}: waking up over DDC failed: {1}",
+    "keine DDC-Antwort": "no DDC reply",
+    "unklare DDC-Antwort": "unclear DDC reply",
+    "D6 ist {0} statt {1}": "D6 is {0} instead of {1}",
+    "kein Monitor angeschlossen": "no monitor connected",
 }
 englisch = False
 
@@ -229,6 +244,205 @@ class Wache(dbus.service.Object):
             pass
 
 
+# --- DDC/CI ----------------------------------------------------------------------------------------------------
+
+DRM, I2C = Path("/sys/class/drm"), Path("/sys/class/i2c-dev")
+AN, STANDBY = 1, 4      # VCP D6
+
+
+def kennung(edid):
+    """Hersteller und Modell aus der EDID, z. B. GBT3214; '' wenn unlesbar."""
+    if len(edid) < 12 or edid[:8] != b"\0\xff\xff\xff\xff\xff\xff\0":
+        return ""
+    h = int.from_bytes(edid[8:10], "big")
+    return "".join(chr(64 + (h >> n & 31)) for n in (10, 5, 0)) + f"{int.from_bytes(edid[10:12], 'little'):04X}"
+
+
+def ausgaenge():
+    """(Pfad, Kennung) aller angeschlossenen Monitore. Liest nur sysfs, das weckt nichts auf."""
+    for p in sorted(DRM.glob("card*-*/edid")):
+        try:
+            if (p.parent / "status").read_text().strip() == "connected" and (k := kennung(p.read_bytes())):
+                yield p.parent, k
+        except OSError:
+            pass
+
+
+class I2cMsg(ctypes.Structure):
+    _fields_ = [("addr", ctypes.c_uint16), ("flags", ctypes.c_uint16), ("len", ctypes.c_uint16), ("buf", ctypes.c_void_p)]
+
+
+class I2cRdwr(ctypes.Structure):
+    _fields_ = [("msgs", ctypes.c_void_p), ("nmsgs", ctypes.c_uint32)]
+
+
+def uebertrage(bus, adresse, *teile):
+    """Ein I2C-Zugriff (I2C_RDWR). bytes = schreiben, Zahl = so viele Bytes lesen. Rückgabe: das Gelesene."""
+    puffer = [ctypes.create_string_buffer(t, len(t)) if isinstance(t, bytes) else ctypes.create_string_buffer(t)
+              for t in teile]
+    msgs = (I2cMsg * len(teile))(*[I2cMsg(adresse, 0 if isinstance(t, bytes) else 1, len(p), ctypes.addressof(p))
+                                   for t, p in zip(teile, puffer)])
+    fd = os.open(f"/dev/{bus}", os.O_RDWR)
+    try:
+        fcntl.ioctl(fd, 0x0707, I2cRdwr(ctypes.addressof(msgs), len(teile)))
+    finally:
+        os.close(fd)
+    return puffer[-1].raw
+
+
+def paket(*inhalt):
+    p = [0x51, 0x80 | len(inhalt), *inhalt]
+    summe = 0x6E
+    for b in p:
+        summe ^= b
+    return bytes([*p, summe])
+
+
+def deute(antwort):
+    """Wert von D6 aus der Antwort des Monitors."""
+    summe = 0x50
+    for b in antwort[:11]:
+        summe ^= b
+    if summe or antwort[2:5] != b"\x02\x00\xd6":
+        raise OSError(T("unklare DDC-Antwort"))
+    return antwort[9]
+
+
+class Ddc:
+    """Liest und setzt den Energiezustand (VCP D6) eines Monitors direkt über /dev/i2c-*.
+
+    ddcutil findet Monitore hinter einem DisplayPort-MST-Dock nicht immer, der I2C-Bus dorthin geht trotzdem."""
+
+    def __init__(self, monitor):
+        self.monitor = monitor
+
+    @staticmethod
+    def busse():
+        """Nur Busse von Grafikkarten: An anderen hängen z. B. die Speicherriegel. MST-Busse zuerst."""
+        gefunden = []
+        for n in I2C.glob("i2c-*/name"):
+            try:
+                klassen = [(p / "class").read_text() for p in n.resolve().parents if (p / "class").is_file()]
+                if any(k.startswith("0x03") for k in klassen):
+                    gefunden.append((not n.read_text().startswith("DPMST"), n.parent.name))
+            except OSError:
+                pass
+        return [name for _, name in sorted(gefunden)]
+
+    def bus(self):
+        """Der Bus wechselt beim Andocken, deshalb jedes Mal neu suchen. Am Dock kann auch ein Bus der Grafikkarte
+        die EDID zeigen, auf dem DDC nicht geht. Also muss beides antworten."""
+        for bus in self.busse():
+            try:
+                if kennung(uebertrage(bus, 0x50, b"\0", 16)) == self.monitor:
+                    self.lies(bus)
+                    return bus
+            except OSError:
+                pass
+        raise OSError(T("keine DDC-Antwort"))
+
+    def lies(self, bus):
+        uebertrage(bus, 0x37, paket(0x01, 0xD6))
+        time.sleep(0.06)
+        return deute(uebertrage(bus, 0x37, 12))
+
+    def setze(self, wert):
+        """Setzt D6 und liest nach. Rückgabe: Wert vorher."""
+        bus = self.bus()
+        vorher = self.lies(bus)
+        if vorher != wert:
+            time.sleep(0.05)
+            uebertrage(bus, 0x37, paket(0x03, 0xD6, 0x00, wert))
+            time.sleep(0.3)
+            if (ist := self.lies(bus)) != wert:
+                raise OSError(T("D6 ist {0} statt {1}", ist, wert))
+        return vorher
+
+
+class Standby:
+    """Folgt Plasma: Ausgang des Monitors aus -> DDC-Standby, wieder an -> wecken."""
+
+    VERSUCHE = 15       # beim Hochfahren antwortet ein Monitor einige Sekunden nur lückenhaft
+
+    def __init__(self, monitor, protokoll, ddc=None):
+        self.monitor, self.p, self.ddc = monitor, protokoll, ddc or Ddc(monitor)
+        self.pfad, self.ziel, self.offen, self.aus_seit, self.schlaeft, self._suche = None, None, 0, 0, False, 0
+
+    def starte(self):
+        GLib.timeout_add(300 if self.schritt() == "Off" else 1000, self.starte)
+        return False
+
+    def _ausgang(self):
+        if not self.pfad:
+            if time.monotonic() < self._suche:
+                return ""
+            self._suche = time.monotonic() + 5
+            self.pfad = next((p for p, k in ausgaenge() if k == self.monitor), None)
+        try:
+            if self.pfad and (self.pfad / "status").read_text().strip() == "connected":
+                return (self.pfad / "dpms").read_text().strip()
+        except OSError:
+            pass
+        self.pfad, self.ziel, self.offen, self.aus_seit, self.schlaeft = None, None, 0, 0, False
+        return ""
+
+    def schritt(self):
+        zustand, jetzt = self._ausgang(), time.monotonic()
+        if zustand == "On":
+            self.aus_seit = 0
+            self._will(AN)
+        elif zustand == "Off":
+            self.aus_seit = self.aus_seit or jetzt
+            if jetzt - self.aus_seit >= 1.5:        # kurzes Aus beim Umschalten der Auflösung zählt nicht
+                self._will(STANDBY)
+        if self.offen:
+            self._versuche()
+        return zustand
+
+    def _will(self, wert):
+        if self.ziel != wert:
+            self.ziel, self.offen = wert, self.VERSUCHE
+
+    def _versuche(self):
+        self.offen -= 1
+        try:
+            vorher = self.ddc.setze(self.ziel)
+        except OSError as e:
+            if not self.offen:
+                self.p.schreibe(T("{0}: Standby per DDC gescheitert: {1}" if self.ziel == STANDBY else
+                                  "{0}: Wecken per DDC gescheitert: {1}", self.monitor, e))
+            return
+        schlief, self.offen, self.schlaeft = self.schlaeft, 0, self.ziel == STANDBY
+        if self.schlaeft:
+            self.p.schreibe(T("{0}: Standby (DDC)", self.monitor))
+        elif schlief or vorher == STANDBY:
+            self.p.schreibe(T("{0}: geweckt (DDC)", self.monitor))
+
+    def ende(self):
+        """Nie einen schlafenden Monitor zurücklassen."""
+        if self.schlaeft or self.ziel == STANDBY:
+            self.ziel, self.offen = AN, self.VERSUCHE
+            while self.offen:
+                self._versuche()
+                if self.offen:
+                    time.sleep(1)
+
+
+def ddc_liste():
+    """Nur lesen: Kennung, Anschluss und D6 jedes angeschlossenen Monitors."""
+    alle = list(ausgaenge())
+    for pfad, k in alle:
+        d = Ddc(k)
+        try:
+            bus = d.bus()
+            stand = f"DDC ok, D6 = {d.lies(bus)} ({bus})"
+        except OSError as e:
+            stand = str(e)
+        print(f"{k}  {pfad.name.split('-', 1)[1]}  {stand}")
+    if not alle:
+        print(T("kein Monitor angeschlossen"))
+
+
 def bei_signal(nummer, tu):
     try:
         from gi.repository import GLibUnix
@@ -254,6 +468,12 @@ def main():
                    help="log a change only after S seconds / Wechsel erst nach S Sekunden ins Protokoll")
     a.add_argument("--takt", type=int, default=30, metavar="S",
                    help="check a remote desktop connection every S seconds / Verbindung alle S Sekunden prüfen")
+    a.add_argument("--ddc", action="append", default=[], metavar="ID",
+                   help="also send this monitor into standby over DDC/CI when Plasma turns it off, repeatable / "
+                        "diesen Monitor beim Ausschalten zusätzlich per DDC/CI in den Standby schicken, mehrfach möglich")
+    a.add_argument("--ddc-liste", action="store_true",
+                   help="show the monitors, their IDs and whether DDC/CI answers, then exit / "
+                        "Monitore, Kennungen und DDC/CI-Antwort anzeigen, dann Ende")
     o = a.parse_args()
 
     if o.sprache == "auto":
@@ -265,6 +485,9 @@ def main():
     else:
         englisch = o.sprache == "en"
 
+    if o.ddc_liste:
+        return ddc_liste()
+
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     try:
@@ -273,10 +496,15 @@ def main():
         sys.exit(f"Monitor-Ruhe: {T('läuft schon')}")
     klein = lambda liste: tuple(x.lower() for x in liste if x)
     w = Wache(bus, Protokoll(o.protokoll), NIE + klein(o.ignorieren), RDP + klein(o.rdp), o.stabil, o.takt)
+    monitore = [Standby(k, w.p) for k in dict.fromkeys(x.upper() for x in o.ddc)]
+    for m in monitore:
+        m.starte()
     schleife = GLib.MainLoop()
     for s in (signal.SIGTERM, signal.SIGINT):
         bei_signal(s, schleife.quit)
     schleife.run()
+    for m in monitore:
+        m.ende()
     w.ende()
 
 

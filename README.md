@@ -37,8 +37,12 @@ round: Plasma turns the screen off (System Settings > Power Management), and the
 - the active window fills its screen (game, presentation), or
 - a remote desktop client (Remmina, KRDC, FreeRDP, rdesktop) is active and really connected.
 
-Video players and browsers already tell Plasma to wait. The script doesn't use DDC/CI and doesn't need the
-black window.
+Video players and browsers already tell Plasma to wait. The black window isn't needed here.
+
+When Plasma turns the screen off, some monitors only enter a light sleep state. With `--ddc ID`, the script also sends
+the monitor into real standby over DDC/CI (VCP 0xD6 = 4, like the Windows version) and wakes it when Plasma turns
+it on again. This is off by default, because some monitors don't wake up reliably over DDC/CI. `--ddc-liste` shows the
+IDs of the connected monitors and whether they answer.
 
 Setup without root; needs `python-dbus`, `python-gobject` and `python-psutil`:
 
@@ -46,15 +50,21 @@ Setup without root; needs `python-dbus`, `python-gobject` and `python-psutil`:
 cd linux/monitor-ruhe
 ./einrichten.sh                          # install as a systemd user service and start it
 ./einrichten.sh --ignorieren obs         # the same, but OBS never keeps the screen on
+./monitor_ruhe.py --ddc-liste            # show monitor IDs, changes nothing
+./einrichten.sh --ddc GBT3214            # the same as the first line, plus real standby for this monitor
 ./einrichten.sh aus                      # remove it
 ```
+
+DDC/CI needs access to `/dev/i2c-*`; on Arch, installing `ddcutil` sets that up. The script talks to the monitor
+directly, so it can also reach monitors behind a DisplayPort MST dock that `ddcutil` doesn't detect.
 
 `monitor_ruhe.py --help` lists all options. The log is in `~/.local/state/monitor-ruhe/`. `test.py` checks
 everything in an isolated virtual KWin (also needs PySide6).
 
 Limits: tested on Plasma 6.8 with Wayland only. A maximized window counts as full screen if no panel takes up
 space on that screen. If Plasma's power management restarts while the screen is being kept on, this only takes
-effect again at the next change to or from full screen.
+effect again at the next change to or from full screen. The DDC/CI part was developed with a single monitor on a
+Thunderbolt dock. With two identical monitors, only one is sent into standby. If a monitor stays dark, press its button.
 
 ### LidDelay
 

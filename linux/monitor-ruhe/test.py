@@ -78,6 +78,89 @@ def sperren(datei):
     GLib.MainLoop().run()
 
 
+def ddc_pruefen(ordner, pruefe):
+    """DDC-Teil mit nachgestelltem sysfs und Monitor, ohne Zugriff auf echte Hardware."""
+    sys.path.insert(0, str(HIER))
+    import monitor_ruhe as mr
+
+    edid = b"\0\xff\xff\xff\xff\xff\xff\0" + bytes.fromhex("1c541432") + bytes(116)
+    pruefe("Kennung aus der EDID", mr.kennung(edid) == "GBT3214" and mr.kennung(bytes(128)) == "")
+    pruefe("DDC-Pakete mit Prüfsumme", mr.paket(1, 0xD6).hex() == "518201d66a" and mr.paket(3, 0xD6, 0, 4).hex() == "518403d600046a")
+    gut = bytes.fromhex("6e880200d600000500016600")
+    try:
+        mr.deute(bytes(12))
+        leer = False
+    except OSError:
+        leer = True
+    pruefe("DDC-Antwort lesen, leere abweisen", mr.deute(gut) == 1 and leer)
+
+    mr.DRM = ordner / "drm"
+    aus = mr.DRM / "card1-DP-9"
+    aus.mkdir(parents=True)
+    (aus / "edid").write_bytes(edid)
+    (aus / "status").write_text("connected\n")
+
+    class Monitor:
+        wert, stumm, gesetzt = 1, 0, 0
+
+        def setze(self, wert):
+            if self.stumm:
+                self.stumm -= 1
+                raise OSError("stumm")
+            vorher, self.wert = self.wert, wert
+            self.gesetzt += vorher != wert
+            return vorher
+
+    class Zeilen(list):
+        schreibe = list.append
+
+    jetzt, echt = [100.0], mr.time
+    mr.time = type("Uhr", (), {"monotonic": staticmethod(lambda: jetzt[0]), "sleep": staticmethod(lambda s: None)})
+    try:
+        m, zeilen = Monitor(), Zeilen()
+        s = mr.Standby("GBT3214", zeilen, m)
+
+        def laufe(zustand, sekunden):
+            (aus / "dpms").write_text(zustand + "\n")
+            for _ in range(int(sekunden * 2)):
+                s.schritt()
+                jetzt[0] += 0.5
+
+        laufe("On", 3)
+        pruefe("Monitor an: nichts geschaltet", m.gesetzt == 0 and not zeilen)
+        laufe("Off", 1)
+        laufe("On", 2)
+        pruefe("kurzes Aus zählt nicht", m.gesetzt == 0)
+        laufe("Off", 5)
+        pruefe("Ausschalten schickt in den Standby", m.wert == 4 and len(zeilen) == 1)
+        m.stumm = 5
+        laufe("On", 5)
+        pruefe("Wecken bleibt dran, bis er antwortet", m.wert == 1 and len(zeilen) == 2)
+        laufe("Off", 5)
+        m.stumm = 3
+        s.ende()
+        pruefe("Beenden weckt den Monitor", m.wert == 1 and len(zeilen) == 4)
+        s = mr.Standby("GBT3214", zeilen, m)
+        m.wert = 4
+        laufe("On", 2)
+        pruefe("Start weckt einen schlafenden Monitor", m.wert == 1)
+        m.stumm = 99
+        zeilen.clear()
+        laufe("Off", 30)
+        pruefe("stummer Monitor: eine Meldung, dann Ruhe", len(zeilen) == 1 and m.stumm == 99 - s.VERSUCHE)
+        (aus / "status").write_text("disconnected\n")
+        laufe("Off", 2)
+        s.ende()
+        pruefe("abgezogener Monitor wird vergessen", s.pfad is None and m.stumm == 99 - s.VERSUCHE)
+        s = mr.Standby("ABC0001", zeilen, m)
+        (aus / "status").write_text("connected\n")
+        m.stumm, vorher = 0, m.gesetzt
+        laufe("Off", 10)
+        pruefe("andere Monitore bleiben unberührt", m.gesetzt == vorher)
+    finally:
+        mr.time = echt
+
+
 def pruefen(ordner):
     ich, prozesse, fehler = [sys.executable, str(Path(__file__).resolve())], [], []
     stand, log = ordner / "sperren", ordner / "log"
@@ -107,6 +190,7 @@ def pruefen(ordner):
         p.terminate()
         p.wait(10)
 
+    ddc_pruefen(ordner, pruefe)
     kwinlog = open(ordner / "kwin.log", "w")
     try:
         starte(*ich, "--sperren", str(stand))

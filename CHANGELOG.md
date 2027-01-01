@@ -2,9 +2,9 @@
 
 ## 31.12.2026
 
-**English:** `linux/monitor-ruhe`: new option `--ddc ID`. When Plasma turns that monitor off, the script also sends it into real standby over DDC/CI and wakes it afterwards; without it, some monitors only enter a light sleep state. Off by default. `--ddc-liste` shows the monitor IDs. Not part of a release yet.
+**English:** `linux/monitor-ruhe`: new option `--ddc ID`. When Plasma turns that monitor off, the script also sends it into real standby over DDC/CI and wakes it afterwards; without it, some monitors only enter a light sleep state. Off by default. `--ddc-liste` shows the monitor IDs. Release `monitor-ruhe-linux-v1.1.0` (01.01.2027).
 
-**Deutsch:** `linux/monitor-ruhe`: neue Option `--ddc KENNUNG`. Schaltet Plasma diesen Monitor ab, schickt ihn das Skript zusätzlich per DDC/CI in den echten Standby und weckt ihn danach wieder; ohne sie gehen manche Monitore nur in einen leichten Ruhezustand. Ab Werk aus. `--ddc-liste` zeigt die Kennungen. Noch in keinem Release.
+**Deutsch:** `linux/monitor-ruhe`: neue Option `--ddc KENNUNG`. Schaltet Plasma diesen Monitor ab, schickt ihn das Skript zusätzlich per DDC/CI in den echten Standby und weckt ihn danach wieder; ohne sie gehen manche Monitore nur in einen leichten Ruhezustand. Ab Werk aus. `--ddc-liste` zeigt die Kennungen. Release `monitor-ruhe-linux-v1.1.0` (01.01.2027).
 
 ## 28.12.2026
 
